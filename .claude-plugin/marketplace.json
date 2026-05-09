@@ -1,0 +1,33 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "claude-usage-monitor",
+  "description": "Single-plugin marketplace for usage-monitor — auto-tracks Claude + Codex usage limits during long sessions and blocks subagent dispatch before you hit the cap.",
+  "owner": {
+    "name": "BishBish123",
+    "email": "bisharaayoub12@gmail.com"
+  },
+  "plugins": [
+    {
+      "name": "usage-monitor",
+      "description": "Auto-monitor Claude Code and Codex usage limits during long sessions. Hooks check usage at session start and before every subagent dispatch; auto-pause via deny when nearing the cap.",
+      "author": {
+        "name": "BishBish123",
+        "email": "bisharaayoub12@gmail.com"
+      },
+      "category": "monitoring",
+      "source": {
+        "source": "github",
+        "repo": "BishBish123/claude-usage-monitor"
+      },
+      "homepage": "https://github.com/BishBish123/claude-usage-monitor",
+      "keywords": [
+        "claude-code",
+        "codex",
+        "usage",
+        "rate-limit",
+        "monitoring",
+        "hooks"
+      ]
+    }
+  ]
+}

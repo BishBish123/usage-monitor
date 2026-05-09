@@ -1,6 +1,8 @@
-# usage-monitor
+# claude-usage-monitor
 
 A Claude Code plugin that **automatically** monitors your Claude Code and Codex usage limits during long sessions, warns you when you're getting close, and **blocks subagent dispatches** before you blow past the cap.
+
+The plugin's internal name is `usage-monitor` (slash commands appear as `/usage-monitor:status`); the GitHub repo is `claude-usage-monitor` for clarity.
 
 ## What problem this solves
 
@@ -66,7 +68,7 @@ usage-monitor/
 Clone the repo to a location of your choice:
 
 ```bash
-git clone https://github.com/BishBish123/usage-monitor ~/projects/usage-monitor
+git clone https://github.com/BishBish123/claude-usage-monitor ~/projects/usage-monitor
 ```
 
 Then register it in your `~/.claude/settings.json` under `plugins`:
@@ -88,7 +90,7 @@ Restart Claude Code (or run `/plugin reload`) and the hooks/skills/commands beco
 A `marketplace.json` manifest will be added in a future release so users can install via:
 
 ```
-/plugin marketplace add BishBish123/usage-monitor
+/plugin marketplace add BishBish123/claude-usage-monitor
 /plugin install usage-monitor
 ```
 
