@@ -1,0 +1,23 @@
+────────────────────────────────────────────────────────────────────────────────
+   Status   Config   Usage   Stats
+
+  Session
+  Total cost:            $0.0000
+  Total duration (API):  0s
+  Total duration (wall): 11s
+  Total code changes:    0 lines added, 0 lines removed
+  Usage:                 0 input, 0 output, 0 cache read, 0 cache write
+
+  Current session
+  ██████████▌                                        21% used
+  Resets 12:50am (America/Toronto)
+
+  Current week (all models)
+  ██████████████████▌                                37% used
+  Resets May 10 at 9am (America/Toronto)
+
+  Current week (Sonnet only)
+  ███████████████                                    30% used
+  Resets May 10 at 8:59am (America/Toronto)
+
+  What's contributing to your limits usage?

@@ -1,0 +1,12 @@
+# Local state
+*.local
+.DS_Store
+
+# Editor
+.vscode/
+.idea/
+*.swp
+
+# Test artifacts
+tests/.bats-tmp/
+tests/_runtime-state/

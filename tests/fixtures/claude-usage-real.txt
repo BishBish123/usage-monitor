@@ -1,0 +1,50 @@
+╭─── Claude Code v2.1.126 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                    │ Tips for getting started                                                                                                                        │
+│                Welcome back bishara!               │ Run /init to create a CLAUDE.md file with instructions for Claude                                                                               │
+│                                                    │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│                       ▐▛███▜▌                      │ What's new                                                                                                                                      │
+│                      ▝▜█████▛▘                     │ [VSCode] Fixed extension failing to activate on Windows                                                                                         │
+│                        ▘▘ ▝▝                       │ Added `CLAUDE_CODE_ENABLE_FEEDBACK_SURVEY_FOR_OTEL` to re-enable the session quality survey for enterprises capturing responses through OpenTe… │
+│   Opus 4.7 (1M context) with xh… · Claude Max ·    │ Added `settings.autoMode.hard_deny` for auto mode classifier rules that block unconditionally regardless of user intent or allow exceptions     │
+│   bisharaayoub12@gmail.com's Organization          │ /release-notes for more                                                                                                                         │
+│              ~/projects/usage-plugin               │                                                                                                                                                 │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  /remote-control is active · Code in CLI or at https://claude.ai/code/session_01Ny5zCWz8CpnfxgRtbJwEsa
+
+❯ /usage
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   Status   Config   Usage   Stats
+
+  Session
+  Total cost:            $0.0000
+  Total duration (API):  0s
+  Total duration (wall): 8s
+  Total code changes:    0 lines added, 0 lines removed
+  Usage:                 0 input, 0 output, 0 cache read, 0 cache write
+
+  Current session
+  █████████████▌                                     27% used
+  Resets 12:49am (America/Toronto)
+
+  Current week (all models)
+  ███████████████████                                38% used
+  Resets May 10 at 9am (America/Toronto)
+
+  Current week (Sonnet only)
+  ███████████████                                    30% used
+  Resets May 10 at 8:59am (America/Toronto)
+
+  What's contributing to your limits usage?
+  Approximate, based on local sessions on this machine — does not include other devices or claude.ai
+
+  Scanning local sessions…
+
+  Extra usage
+  Extra usage not enabled · /extra-usage to enable
+
+  Esc to cancel
+
+
+

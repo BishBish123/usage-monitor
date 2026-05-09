@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# Integration tests for the three hook scripts. Uses a fake state dir so we
+# can inject pause/warn/ok decisions without driving the real TUI.
+
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+
+# shellcheck source=../lib/assert.sh
+. "$ROOT/tests/lib/assert.sh"
+
+export USAGE_MONITOR_STATE_DIR="$(mktemp -d -t usage-monitor-hook-test-XXXX)"
+export CLAUDE_PLUGIN_ROOT="$ROOT"
+trap 'rm -rf "$USAGE_MONITOR_STATE_DIR"' EXIT
+
+# Helper: write a fake cache state for a vendor
+_set_state() {
+  local vendor="$1" decision="$2" summary="$3"
+  cat > "$USAGE_MONITOR_STATE_DIR/$vendor.json" <<EOF
+{"ts":9999999999,"ok":true,"raw":"sim","fields":{"session_pct":"50","fivehour_left":"50","session_reset":"Resets 7am","fivehour_reset":"06:54"},"decision":"$decision","summary":"$summary"}
+EOF
+}
+
+# --- PreToolUse hook: non-Agent tool ---
+
+out=$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | "$ROOT/scripts/hook-pre-agent.sh" 2>&1)
+rc=$?
+assert_exit_code "PreToolUse on non-Agent tool: exit 0" 0 "$rc"
+assert_eq "PreToolUse on non-Agent tool: silent" "" "$out"
+
+# --- PreToolUse hook: Agent tool, ok state ---
+
+_set_state claude ok "claude: 50% used (ok); Resets 7am"
+_set_state codex  ok "codex: 50% left (ok); 06:54"
+
+out=$(echo '{"tool_name":"Agent","tool_input":{"prompt":"x"}}' | "$ROOT/scripts/hook-pre-agent.sh" 2>&1)
+rc=$?
+assert_exit_code "PreToolUse Agent ok: exit 0" 0 "$rc"
+assert_eq "PreToolUse Agent ok: silent" "" "$out"
+
+# Same path for the alternate tool name "Task" used by some Claude Code variants
+out=$(echo '{"tool_name":"Task","tool_input":{"prompt":"x"}}' | "$ROOT/scripts/hook-pre-agent.sh" 2>&1)
+rc=$?
+assert_exit_code "PreToolUse Task ok: exit 0" 0 "$rc"
+assert_eq "PreToolUse Task ok: silent" "" "$out"
+
+# --- PreToolUse hook: Agent tool, warn state ---
+
+_set_state claude warn "claude: 88% used (warn)"
+_set_state codex  ok   "codex: 50% left (ok)"
+
+out=$(echo '{"tool_name":"Agent","tool_input":{"prompt":"x"}}' | "$ROOT/scripts/hook-pre-agent.sh")
+rc=$?
+assert_exit_code "PreToolUse Agent warn: exit 0" 0 "$rc"
+assert_contains "PreToolUse Agent warn: emits additionalContext" \
+  '"additionalContext"' "$out"
+assert_contains "PreToolUse Agent warn: mentions WARN" \
+  "WARN" "$out"
+
+# --- PreToolUse hook: Agent tool, pause state ---
+
+_set_state claude pause "claude: 95% used (pause); Resets 7am"
+_set_state codex  ok    "codex: 50% left (ok); 06:54"
+
+# Capture stdout and stderr separately
+stdout=$(echo '{"tool_name":"Agent","tool_input":{"prompt":"x"}}' | "$ROOT/scripts/hook-pre-agent.sh" 2>/dev/null)
+stderr=$(echo '{"tool_name":"Agent","tool_input":{"prompt":"x"}}' | "$ROOT/scripts/hook-pre-agent.sh" 2>&1 >/dev/null)
+rc=$?
+
+assert_exit_code "PreToolUse Agent pause: exit 2 (blocks tool)" 2 "$rc"
+assert_contains "PreToolUse Agent pause: stderr mentions pause" \
+  "PAUSE" "$stderr"
+assert_contains "PreToolUse Agent pause: stderr mentions ScheduleWakeup" \
+  "ScheduleWakeup" "$stderr"
+assert_contains "PreToolUse Agent pause: stderr mentions reset time" \
+  "Resets 7am" "$stderr"
+
+# Same blocking behavior for the Task tool name
+stderr_task=$(echo '{"tool_name":"Task","tool_input":{"prompt":"x"}}' | "$ROOT/scripts/hook-pre-agent.sh" 2>&1 >/dev/null)
+rc_task=$?
+assert_exit_code "PreToolUse Task pause: exit 2 (blocks tool)" 2 "$rc_task"
+assert_contains "PreToolUse Task pause: stderr mentions PAUSE" "PAUSE" "$stderr_task"
+
+# Verify an unrelated tool name still passes through silently even with pause cache
+out_other=$(echo '{"tool_name":"Bash","tool_input":{"command":"x"}}' | "$ROOT/scripts/hook-pre-agent.sh" 2>&1)
+rc_other=$?
+assert_exit_code "PreToolUse Bash even in pause: exit 0 (only Agent/Task gated)" 0 "$rc_other"
+assert_eq "PreToolUse Bash even in pause: silent" "" "$out_other"
+
+# --- UserPromptSubmit hook: ok state, silent ---
+
+_set_state claude ok "claude: ok"
+_set_state codex  ok "codex: ok"
+
+out=$(echo '{"prompt":"hi"}' | "$ROOT/scripts/hook-user-prompt.sh")
+rc=$?
+assert_exit_code "UserPromptSubmit ok: exit 0" 0 "$rc"
+assert_eq "UserPromptSubmit ok: silent" "" "$out"
+
+# --- UserPromptSubmit hook: warn state, throttling ---
+
+_set_state claude warn "claude: warn"
+_set_state codex  ok   "codex: ok"
+rm -f "$USAGE_MONITOR_STATE_DIR/last-prompt-injection.ts"
+
+out1=$(echo '{"prompt":"hi"}' | "$ROOT/scripts/hook-user-prompt.sh")
+assert_contains "UserPromptSubmit warn (1st run): injects" "additionalContext" "$out1"
+
+out2=$(echo '{"prompt":"hi"}' | "$ROOT/scripts/hook-user-prompt.sh")
+assert_eq "UserPromptSubmit warn (2nd run): silent due to throttle" "" "$out2"
+
+# Override throttle to 0 and try again — should re-inject. The env var must
+# go on the line that runs the hook, not on the echo subshell.
+out3=$(echo '{"prompt":"hi"}' | USAGE_MONITOR_PROMPT_THROTTLE=0 "$ROOT/scripts/hook-user-prompt.sh")
+assert_contains "UserPromptSubmit warn (throttle=0): re-injects" "additionalContext" "$out3"
+
+# --- UserPromptSubmit hook: pause state, always inject (no throttle) ---
+
+_set_state claude pause "claude: pause"
+_set_state codex  ok    "codex: ok"
+
+out=$(echo '{"prompt":"hi"}' | "$ROOT/scripts/hook-user-prompt.sh")
+assert_contains "UserPromptSubmit pause: injects" "additionalContext" "$out"
+assert_contains "UserPromptSubmit pause: mentions pause" "pause" "$out"
+
+# Even immediately after, pause should re-inject (no throttle for pause)
+out=$(echo '{"prompt":"hi"}' | "$ROOT/scripts/hook-user-prompt.sh")
+assert_contains "UserPromptSubmit pause (2nd run): still injects (no throttle on pause)" \
+  "additionalContext" "$out"
+
+# --- SessionStart hook: emits valid JSON ---
+
+# Stub the check scripts so we don't actually drive the TUI in the test
+cache_dir="$USAGE_MONITOR_STATE_DIR"
+_set_state claude ok "claude: 30% used (ok); Resets 7am"
+_set_state codex  ok "codex: 60% left (ok); 06:54"
+
+# But SessionStart will TRY to refresh — we want it to use our pre-seeded
+# cache without invoking real check scripts. Trick: the cache is fresh
+# (ts=9999999999), so refresh is skipped.
+out=$(echo '{"session_id":"x"}' | "$ROOT/scripts/hook-session-start.sh")
+rc=$?
+assert_exit_code "SessionStart: exit 0" 0 "$rc"
+assert_contains "SessionStart: emits SessionStart event name" "SessionStart" "$out"
+assert_contains "SessionStart: includes claude summary" "claude" "$out"
+assert_contains "SessionStart: includes codex summary" "codex" "$out"
+
+# Validate JSON output parses
+if command -v python3 >/dev/null 2>&1; then
+  parse_ok=$(printf '%s' "$out" | python3 -c 'import sys,json; json.loads(sys.stdin.read()); print("ok")' 2>/dev/null || echo "fail")
+  assert_eq "SessionStart: stdout is valid JSON" "ok" "$parse_ok"
+else
+  _skip "SessionStart JSON validity (python3 not available)"
+fi
+
+_summary

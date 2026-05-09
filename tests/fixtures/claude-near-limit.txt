@@ -1,0 +1,11 @@
+  Current session
+  █████████████████████████████████████████████▌     94% used
+  Resets 7am (America/Toronto)
+
+  Current week (all models)
+  ████████████████████████████████████████▌          81% used
+  Resets May 12 at 9am (America/Toronto)
+
+  Current week (Sonnet only)
+  ████████████████████████████████████████████       89% used
+  Resets May 12 at 8:59am (America/Toronto)

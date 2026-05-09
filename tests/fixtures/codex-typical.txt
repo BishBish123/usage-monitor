@@ -1,0 +1,15 @@
+╭─────────────────────────────────────────────────────────────────────────────────╮
+│  >_ OpenAI Codex (v0.129.0)                                                     │
+│                                                                                 │
+│ Visit https://chatgpt.com/codex/settings/usage for up-to-date                   │
+│ information on rate limits and credits                                          │
+│                                                                                 │
+│  Model:                gpt-5.5 (reasoning xhigh, summaries auto)                │
+│  Directory:            ~/projects/usage-plugin                                  │
+│  Permissions:          Workspace (on-request)                                   │
+│  Account:              user@example.com (Plus)                                  │
+│  Session:              019e0a5c-aad8-7113-94a7-4091ce1d1426                     │
+│                                                                                 │
+│  5h limit:             [██████████████████░░] 89% left (resets 06:54)           │
+│  Weekly limit:         [█████████████░░░░░░░] 65% left (resets 20:29 on 5 May)  │
+╰─────────────────────────────────────────────────────────────────────────────────╯

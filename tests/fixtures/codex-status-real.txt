@@ -1,0 +1,51 @@
+
+╭─────────────────────────────────────────────╮
+│ >_ OpenAI Codex (v0.129.0)                  │
+│                                             │
+│ model:     gpt-5.5 xhigh   /model to change │
+│ directory: ~/projects/usage-plugin          │
+╰─────────────────────────────────────────────╯
+
+  Tip: Use /skills to list available skills or ask Codex to use one.
+
+⚠ `[features].codex_hooks` is deprecated. Use `[features].hooks` instead.
+Enable it with `--enable hooks` or `[features].hooks` in config.toml. See https://developers.openai.com/codex/config-basic#feature-flags for details.
+
+⚠ The figma MCP server is not logged in. Run `codex mcp login figma`.
+
+⚠ Under-development features enabled: artifact, runtime_metrics, skill_env_var_dependency_prompt, workspace_owner_usage_nudge. Under-development features are incomplete and may behave unpredictably. To suppress this
+  warning, set `suppress_unstable_features_warning = true` in /Users/bisharamekhaeil/.codex/config.toml.
+
+/status
+
+╭─────────────────────────────────────────────────────────────────────────────────╮
+│  >_ OpenAI Codex (v0.129.0)                                                     │
+│                                                                                 │
+│ Visit https://chatgpt.com/codex/settings/usage for up-to-date                   │
+│ information on rate limits and credits                                          │
+│                                                                                 │
+│  Model:                gpt-5.5 (reasoning xhigh, summaries auto)                │
+│  Directory:            ~/projects/usage-plugin                                  │
+│  Permissions:          Workspace (on-request)                                   │
+│  Agents.md:            <none>                                                   │
+│  Account:              nansiyoussef76@gmail.com (Plus)                          │
+│  Collaboration mode:   Default                                                  │
+│  Session:              019e0a5f-45b7-7ba1-819e-ae4947da7d5f                     │
+│                                                                                 │
+│  5h limit:             [██████░░░░░░░░░░░░░░] 31% left (resets 23:33)           │
+│  Weekly limit:         [██████████████░░░░░░] 69% left (resets 23:24 on 12 May) │
+╰─────────────────────────────────────────────────────────────────────────────────╯
+
+• Starting MCP servers (2/3): playwright (2s • esc to interrupt)
+
+
+› Explain this codebase
+
+  gpt-5.5 xhigh · ~/projects/usage-plugin
+
+
+
+
+
+
+
