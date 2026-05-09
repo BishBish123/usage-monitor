@@ -16,8 +16,8 @@
       },
       "category": "monitoring",
       "source": {
-        "source": "github",
-        "repo": "BishBish123/claude-usage-monitor"
+        "source": "url",
+        "url": "https://github.com/BishBish123/claude-usage-monitor.git"
       },
       "homepage": "https://github.com/BishBish123/claude-usage-monitor",
       "keywords": [
