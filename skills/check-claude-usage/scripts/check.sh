@@ -36,11 +36,10 @@ trap cleanup EXIT INT TERM
 
 tmux kill-session -t "$SESSION" 2>/dev/null || true
 
-# Use --no-mcp-config to avoid loading user MCP servers in the check session
-# (faster startup, avoids "MCP startup incomplete" noise). The flag is best-
-# effort; if Claude doesn't recognize it, the wrapper still works because the
-# command falls through to a normal claude launch.
-if ! tmux new-session -d -s "$SESSION" -x 220 -y 50 "$CLAUDE_BIN" 2>/dev/null; then
+# USAGE_MONITOR_PROBE=1 tells the plugin's hook scripts (which the spawned
+# claude WILL load) to early-exit. Without this, every probe triggers its
+# own SessionStart hook → which spawns its own probe → cascade.
+if ! tmux new-session -d -s "$SESSION" -x 220 -y 50 -e USAGE_MONITOR_PROBE=1 "$CLAUDE_BIN" 2>/dev/null; then
   echo "ERROR: failed to start tmux session" >&2
   exit 1
 fi

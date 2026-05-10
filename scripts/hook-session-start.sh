@@ -10,6 +10,12 @@
 
 set -u
 
+# Recursion guard: when this hook fires inside the probe-child claude that
+# check.sh just spawned in tmux, exit before doing any work. Without this,
+# every probe spawns its own probe → exponential cascade (load 24+ from
+# 4 simultaneous user terminals on resume).
+[ "${USAGE_MONITOR_PROBE:-0}" = "1" ] && exit 0
+
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/lib" && pwd)"
 # shellcheck source=lib/common.sh
 . "$LIB_DIR/common.sh"
@@ -19,13 +25,19 @@ LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/lib" && pwd)"
 # Drain stdin (Claude Code passes a JSON event; we don't need any of it).
 cat >/dev/null 2>&1 || true
 
-# Refresh both vendors. Run them in the background and wait, so they overlap.
-# Each refresh is a tmux+TUI dance that takes ~10-15s; running parallel
-# halves session-start cost.
-um_refresh_claude >/dev/null 2>&1 &
-pid_claude=$!
-um_refresh_codex >/dev/null 2>&1 &
-pid_codex=$!
+# Refresh ONLY when cache is stale. With the default 60s TTL this collapses
+# a burst of SessionStart events (e.g. multi-terminal resume) to one probe
+# per vendor — the second-Nth tmux find a fresh cache and skip.
+pid_claude=
+pid_codex=
+if ! um_cache_fresh claude; then
+  um_refresh_claude >/dev/null 2>&1 &
+  pid_claude=$!
+fi
+if ! um_cache_fresh codex; then
+  um_refresh_codex >/dev/null 2>&1 &
+  pid_codex=$!
+fi
 
 # Cap the wait so SessionStart never stalls more than this. If the checks
 # don't finish in time, the cached/empty state is used and the next
@@ -33,13 +45,14 @@ pid_codex=$!
 SESSION_START_DEADLINE="${USAGE_MONITOR_SESSION_START_TIMEOUT:-30}"
 end=$(( $(date +%s) + SESSION_START_DEADLINE ))
 while [ "$(date +%s)" -lt "$end" ]; do
-  if ! kill -0 "$pid_claude" 2>/dev/null && ! kill -0 "$pid_codex" 2>/dev/null; then
-    break
-  fi
+  alive=0
+  [ -n "$pid_claude" ] && kill -0 "$pid_claude" 2>/dev/null && alive=1
+  [ -n "$pid_codex" ] && kill -0 "$pid_codex" 2>/dev/null && alive=1
+  [ "$alive" = "0" ] && break
   sleep 0.5
 done
-kill "$pid_claude" 2>/dev/null || true
-kill "$pid_codex" 2>/dev/null || true
+[ -n "$pid_claude" ] && kill "$pid_claude" 2>/dev/null || true
+[ -n "$pid_codex" ] && kill "$pid_codex" 2>/dev/null || true
 wait 2>/dev/null || true
 
 claude_summary="$(um_get_summary claude)"

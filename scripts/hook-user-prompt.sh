@@ -15,6 +15,10 @@
 
 set -u
 
+# Recursion guard: probe-child claudes spawned by check.sh must not re-enter
+# the hook flow.
+[ "${USAGE_MONITOR_PROBE:-0}" = "1" ] && exit 0
+
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/lib" && pwd)"
 # shellcheck source=lib/common.sh
 . "$LIB_DIR/common.sh"

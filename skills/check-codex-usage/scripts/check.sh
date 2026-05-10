@@ -40,7 +40,10 @@ trap cleanup EXIT INT TERM
 
 tmux kill-session -t "$SESSION" 2>/dev/null || true
 
-if ! tmux new-session -d -s "$SESSION" -x 220 -y 50 "$CODEX_BIN" 2>/dev/null; then
+# USAGE_MONITOR_PROBE=1 is harmless for codex today (no codex hooks) but
+# kept for symmetry with the claude check, and so any future plugin that
+# inspects this var sees a consistent contract.
+if ! tmux new-session -d -s "$SESSION" -x 220 -y 50 -e USAGE_MONITOR_PROBE=1 "$CODEX_BIN" 2>/dev/null; then
   echo "ERROR: failed to start tmux session" >&2
   exit 1
 fi

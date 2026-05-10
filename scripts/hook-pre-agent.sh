@@ -14,6 +14,10 @@
 
 set -u
 
+# Recursion guard: probe-child claudes spawned by check.sh must not re-enter
+# the hook flow.
+[ "${USAGE_MONITOR_PROBE:-0}" = "1" ] && exit 0
+
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/lib" && pwd)"
 # shellcheck source=lib/common.sh
 . "$LIB_DIR/common.sh"
@@ -37,22 +41,32 @@ case "$tool_name" in
 esac
 
 # Refresh state if cache is stale. Running both in parallel.
-um_cache_fresh claude || um_refresh_claude >/dev/null 2>&1 &
-pid_claude=$!
-um_cache_fresh codex || um_refresh_codex >/dev/null 2>&1 &
-pid_codex=$!
+# Using explicit `if !` blocks rather than `cmd1 || cmd2 &` because the
+# latter parses as `cmd1 || (cmd2 &)` — the & only backgrounds cmd2, and
+# pid=$! then captures whatever the LAST background job was (often unrelated).
+pid_claude=
+pid_codex=
+if ! um_cache_fresh claude; then
+  um_refresh_claude >/dev/null 2>&1 &
+  pid_claude=$!
+fi
+if ! um_cache_fresh codex; then
+  um_refresh_codex >/dev/null 2>&1 &
+  pid_codex=$!
+fi
 
 # Bound the wait — PreToolUse must not stall the user for >30s.
 PRE_AGENT_DEADLINE="${USAGE_MONITOR_PRE_AGENT_TIMEOUT:-25}"
 end=$(( $(date +%s) + PRE_AGENT_DEADLINE ))
 while [ "$(date +%s)" -lt "$end" ]; do
-  if ! kill -0 "$pid_claude" 2>/dev/null && ! kill -0 "$pid_codex" 2>/dev/null; then
-    break
-  fi
+  alive=0
+  [ -n "$pid_claude" ] && kill -0 "$pid_claude" 2>/dev/null && alive=1
+  [ -n "$pid_codex" ] && kill -0 "$pid_codex" 2>/dev/null && alive=1
+  [ "$alive" = "0" ] && break
   sleep 0.5
 done
-kill "$pid_claude" 2>/dev/null || true
-kill "$pid_codex" 2>/dev/null || true
+[ -n "$pid_claude" ] && kill "$pid_claude" 2>/dev/null || true
+[ -n "$pid_codex" ] && kill "$pid_codex" 2>/dev/null || true
 wait 2>/dev/null || true
 
 claude_decision="$(um_get_decision claude)"
