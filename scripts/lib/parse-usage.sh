@@ -49,6 +49,7 @@ parse_claude_usage() {
   _emit_section "Current session" "session"
   _emit_section "Current week (all models)" "week_all"
   _emit_section "Current week (Sonnet only)" "week_sonnet"
+  return 0
 }
 
 # parse_codex_status — input: full /status panel text from Codex. Output:
@@ -82,6 +83,7 @@ parse_codex_status() {
 
   _extract "5h limit" "fivehour"
   _extract "Weekly limit" "weekly"
+  return 0
 }
 
 # CLI entry: ./parse-usage.sh claude < panel.txt   →  emits key=value

@@ -30,7 +30,9 @@ um_cache_path() {
   printf '%s/%s.json\n' "$(um_state_dir)" "$vendor"
 }
 
-# Returns 0 if cache exists and is fresher than TTL, 1 otherwise.
+# Returns 0 if cache exists and is fresher than TTL, 1 otherwise. Treats a
+# corrupt or missing ts as stale (returns 1) — a hard fail-stale policy is
+# safer than a fail-fresh: at worst we re-run the check unnecessarily.
 um_cache_fresh() {
   local vendor="$1"
   local file
@@ -38,8 +40,13 @@ um_cache_fresh() {
   [ -f "$file" ] || return 1
   local ts now
   ts=$(um_json_get "$file" "ts" 0)
+  # Coerce to int; any non-numeric (including negatives, decimals, "null",
+  # "not-a-number", etc.) → treat as stale.
+  case "$ts" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
   now=$(um_now_epoch)
-  [ $((now - ts)) -lt "$UM_CACHE_TTL" ]
+  [ "$((now - ts))" -lt "$UM_CACHE_TTL" ]
 }
 
 # Encode key=value lines as a JSON object body. Escapes basic chars.

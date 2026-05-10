@@ -69,9 +69,11 @@ um_json_get() {
   fi
 }
 
-# Atomic JSON write — write tmp then mv.
+# Atomic JSON write — write tmp then mv. Tmp filename includes both $$ and
+# a random suffix so concurrent subshells (which share $$) don't race on the
+# same tmp path.
 um_json_write() {
   local file="$1" content="$2"
-  local tmp="${file}.tmp.$$"
+  local tmp="${file}.tmp.$$.${RANDOM}"
   printf '%s\n' "$content" > "$tmp" && mv "$tmp" "$file"
 }
