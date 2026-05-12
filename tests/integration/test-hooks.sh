@@ -153,4 +153,67 @@ else
   _skip "SessionStart JSON validity (python3 not available)"
 fi
 
+# --- Vendor-inactivity: codex disabled via USAGE_MONITOR_VENDORS ---
+#
+# The bug this guards against: a claude-only user gets codex pause-band
+# injections every message. Fix: USAGE_MONITOR_VENDORS=claude (or codex
+# auto-detected as inactive) makes the hook ignore that vendor entirely.
+
+# Pause-band codex but claude is ok. Without vendor filter the combined
+# decision would be pause and the inject text would mention codex.
+_set_state claude ok    "claude: 30% used (ok); Resets 7am"
+_set_state codex  pause "codex: 0% left (pause); 06:54"
+
+# 1. UserPromptSubmit with codex disabled → no inject (claude alone is ok).
+out=$(USAGE_MONITOR_VENDORS=claude echo '{"prompt":"hi"}' | \
+      USAGE_MONITOR_VENDORS=claude USAGE_MONITOR_PROMPT_THROTTLE=0 \
+      "$ROOT/scripts/hook-user-prompt.sh" 2>&1)
+rc=$?
+assert_exit_code "UserPromptSubmit codex-disabled: exit 0" 0 "$rc"
+assert_eq "UserPromptSubmit codex-disabled: silent (claude alone is ok)" "" "$out"
+
+# 2. UserPromptSubmit with BOTH enabled → injects (codex pause leaks through)
+out=$(echo '{"prompt":"hi"}' | USAGE_MONITOR_PROMPT_THROTTLE=0 \
+      USAGE_MONITOR_VENDORS=claude,codex \
+      "$ROOT/scripts/hook-user-prompt.sh" 2>&1)
+assert_contains "UserPromptSubmit both-enabled: still injects codex pause noise" "pause" "$out"
+assert_contains "UserPromptSubmit both-enabled: text mentions codex" "codex" "$out"
+
+# 3. PreToolUse Agent with codex disabled → exit 0 (NOT blocked) even though
+# codex is in pause band. THE KEY ASSERTION: codex's quota cannot block a
+# claude-only workflow's Agent dispatches.
+out=$(echo '{"tool_name":"Agent","tool_input":{}}' | \
+      USAGE_MONITOR_VENDORS=claude "$ROOT/scripts/hook-pre-agent.sh" 2>&1)
+rc=$?
+assert_exit_code "PreToolUse Agent codex-disabled: exit 0 (not blocked by codex pause)" 0 "$rc"
+
+# 4. PreToolUse Agent with BOTH enabled → exit 2 (blocked, prior behavior).
+out=$(echo '{"tool_name":"Agent","tool_input":{}}' | \
+      USAGE_MONITOR_VENDORS=claude,codex "$ROOT/scripts/hook-pre-agent.sh" 2>&1)
+rc=$?
+assert_exit_code "PreToolUse Agent both-enabled: exit 2 (blocked — prior behavior)" 2 "$rc"
+
+# 5. SessionStart with codex disabled → context contains claude only.
+out=$(echo '{"session_id":"x"}' | USAGE_MONITOR_VENDORS=claude \
+      "$ROOT/scripts/hook-session-start.sh" 2>&1)
+rc=$?
+assert_exit_code "SessionStart codex-disabled: exit 0" 0 "$rc"
+assert_contains "SessionStart codex-disabled: includes claude" "claude" "$out"
+if echo "$out" | grep -q "codex"; then
+  _fail "SessionStart codex-disabled: should NOT mention codex" \
+        "got: $(echo "$out" | head -3)"
+else
+  _pass "SessionStart codex-disabled: does NOT mention codex"
+fi
+
+# 6. Codex auto-detected inactive via empty CODEX_HOME → same as disabled.
+TMP_EMPTY_CODEX=$(mktemp -d -t um-empty-codex-XXXX)
+out=$(echo '{"prompt":"hi"}' | USAGE_MONITOR_PROMPT_THROTTLE=0 \
+      CODEX_HOME="$TMP_EMPTY_CODEX" \
+      "$ROOT/scripts/hook-user-prompt.sh" 2>&1)
+rc=$?
+assert_exit_code "UserPromptSubmit codex auto-inactive: exit 0" 0 "$rc"
+assert_eq "UserPromptSubmit codex auto-inactive: silent (no rollout files)" "" "$out"
+rm -rf "$TMP_EMPTY_CODEX"
+
 _summary

@@ -1,6 +1,6 @@
 {
   "name": "usage-monitor",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Auto-monitor Claude Code and Codex usage limits during long sessions. Sub-second checks via OAuth HTTP (claude) and JSONL tail (codex), with TUI scrape as fallback. Per-vendor stampede lock collapses concurrent refreshes. Auto-pause via deny when nearing the cap.",
   "author": {
     "name": "BishBish123",

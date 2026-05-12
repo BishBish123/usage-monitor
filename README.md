@@ -154,6 +154,15 @@ Use the check-claude-usage skill
 Use the check-codex-usage skill
 ```
 
+## Vendor selection (claude-only / codex-only / both)
+
+By default the plugin monitors both Claude and Codex. If you only use one, the other's noise is filtered out two ways:
+
+1. **Auto-detect** (codex side, default on): if your newest `~/.codex/sessions/*/rollout-*.jsonl` is more than 6 hours old, codex is treated as "inactive" — its decision doesn't contribute to the combined state, and its summary is omitted from the injected status line. The moment you start using codex again (a fresh rollout appears), it's back in the rotation.
+2. **Explicit override**: set `USAGE_MONITOR_VENDORS=claude` (or `=codex`) to hard-disable a vendor regardless of activity.
+
+This means a claude-only user gets clean injections like `usage-monitor (ok): claude: 32% used (ok); Resets 9am`, no `codex: 0% left (pause)` in sight, and PreToolUse(Agent) won't be blocked by codex's quota — only claude's.
+
 ## Decision rules
 
 | Vendor | Metric | warn band | pause band |
@@ -182,6 +191,8 @@ Override defaults via env vars (set in your shell profile or `.claude/settings.j
 | `USAGE_MONITOR_REFRESH_LOCK_WAIT` | `30` (per-vendor stampede lock — max wait for a sibling refresh) |
 | `USAGE_MONITOR_REFRESH_LOCK_STALE` | `60` (lock dirs older than this are stolen — assumes holder died) |
 | `USAGE_MONITOR_CODEX_JSONL_MAX_STALE` | `600` (max age in seconds of the newest rollout-*.jsonl before falling through to RPC) |
+| `USAGE_MONITOR_VENDORS` | `claude,codex` (which vendors to monitor — set to `claude` if you don't use codex; set to `codex` if you only use codex via the codex CLI) |
+| `USAGE_MONITOR_CODEX_INACTIVE_THRESHOLD` | `21600` (6 hours; if your newest codex `rollout-*.jsonl` is older than this, codex auto-deactivates and won't pollute the status line. Set to `0` to disable auto-detect.) |
 
 You can also override the underlying check scripts:
 

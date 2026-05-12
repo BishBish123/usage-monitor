@@ -43,10 +43,18 @@ if [ -f "$last_file" ]; then
   esac
 fi
 
-# 2× jq (one per vendor) — gets decision + summary in one fork each so the
-# warn/pause inject path below doesn't pay another two jq calls.
-IFS=$'\t' read -r claude_decision claude_summary _ < <(um_get_all claude)
-IFS=$'\t' read -r codex_decision  codex_summary  _ < <(um_get_all codex)
+# Per-vendor active check before the cache read. Inactive vendors (not in
+# USAGE_MONITOR_VENDORS, or codex with no recent activity) contribute neither
+# a cache fetch nor a slot in the injected status line. Without this, a
+# claude-only user gets noisy codex pause-band injections every message.
+claude_decision="unknown"; claude_summary=""
+codex_decision="unknown";  codex_summary=""
+if um_vendor_active claude; then
+  IFS=$'\t' read -r claude_decision claude_summary _ < <(um_get_all claude)
+fi
+if um_vendor_active codex; then
+  IFS=$'\t' read -r codex_decision codex_summary _ < <(um_get_all codex)
+fi
 combined="$(combine_decisions "$claude_decision" "$codex_decision")"
 
 # Always inject when in pause state (cheap, no refresh). Throttle warn/ok.
@@ -70,7 +78,14 @@ if [ "$should_inject" = "false" ]; then
   exit 0
 fi
 
-ctx="usage-monitor (${combined}): ${claude_summary} | ${codex_summary}"
+# Build inject text from ONLY the active vendor summaries. With one vendor
+# inactive the line collapses to just the active one. With both inactive we
+# already exit'd above (combined was 'unknown' which falls into the silent
+# branch).
+parts=""
+[ -n "$claude_summary" ] && parts="$claude_summary"
+[ -n "$codex_summary" ]  && parts="${parts:+$parts | }$codex_summary"
+ctx="usage-monitor (${combined}): ${parts}"
 
 # Update the throttle file
 printf '%d\n' "$now" > "$last_file"

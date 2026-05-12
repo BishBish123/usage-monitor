@@ -52,4 +52,60 @@ assert_eq "combine warn+pause=pause"   "pause"  "$(combine_decisions warn pause)
 assert_eq "combine unknown+ok=ok"      "ok"     "$(combine_decisions unknown ok)"
 assert_eq "combine unknown+unknown=unknown" "unknown" "$(combine_decisions unknown unknown)"
 
+# --- um_vendors_enabled: parsing USAGE_MONITOR_VENDORS env var ---
+
+assert_eq "vendors default = claude codex" \
+  "claude codex" "$(unset USAGE_MONITOR_VENDORS; um_vendors_enabled | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "vendors=claude only" \
+  "claude" "$(USAGE_MONITOR_VENDORS=claude um_vendors_enabled | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "vendors=codex only" \
+  "codex" "$(USAGE_MONITOR_VENDORS=codex um_vendors_enabled | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "vendors=claude,codex (csv)" \
+  "claude codex" "$(USAGE_MONITOR_VENDORS=claude,codex um_vendors_enabled | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "vendors=' claude , codex ' (whitespace tolerated)" \
+  "claude codex" "$(USAGE_MONITOR_VENDORS=' claude , codex ' um_vendors_enabled | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "vendors='' = none enabled" \
+  "" "$(USAGE_MONITOR_VENDORS='' um_vendors_enabled | tr '\n' ' ' | sed 's/ $//')"
+
+# --- um_vendor_active: composes env-list filter + codex JSONL freshness ---
+
+# Sandbox CODEX_HOME so we control jsonl freshness for the test
+TMP_CODEX="$(mktemp -d -t um-vendor-active-XXXX)"
+trap 'rm -rf "$TMP_CODEX"' EXIT
+
+# Claude is always considered active (the plugin runs inside claude code)
+USAGE_MONITOR_VENDORS=claude,codex um_vendor_active claude
+assert_exit_code "claude always active when in vendor list" 0 "$?"
+
+USAGE_MONITOR_VENDORS=codex um_vendor_active claude
+assert_exit_code "claude inactive when not in vendor list" 1 "$?"
+
+# Codex inactive when no rollout files exist
+mkdir -p "$TMP_CODEX/sessions"
+USAGE_MONITOR_VENDORS=claude,codex CODEX_HOME="$TMP_CODEX" um_vendor_active codex
+assert_exit_code "codex inactive: no rollout files" 1 "$?"
+
+# Codex active when fresh rollout exists
+mkdir -p "$TMP_CODEX/sessions/2026/05/12"
+echo '{}' > "$TMP_CODEX/sessions/2026/05/12/rollout-fresh.jsonl"
+USAGE_MONITOR_VENDORS=claude,codex CODEX_HOME="$TMP_CODEX" um_vendor_active codex
+assert_exit_code "codex active: fresh rollout (mtime now)" 0 "$?"
+
+# Codex inactive when newest rollout is older than threshold
+touch -t 202001010000 "$TMP_CODEX/sessions/2026/05/12/rollout-fresh.jsonl"
+USAGE_MONITOR_VENDORS=claude,codex CODEX_HOME="$TMP_CODEX" \
+  USAGE_MONITOR_CODEX_INACTIVE_THRESHOLD=3600 um_vendor_active codex
+assert_exit_code "codex inactive: rollout older than threshold" 1 "$?"
+
+# Codex respects threshold=0 (always inactive even with fresh rollout)
+touch "$TMP_CODEX/sessions/2026/05/12/rollout-fresh.jsonl"
+USAGE_MONITOR_VENDORS=claude,codex CODEX_HOME="$TMP_CODEX" \
+  USAGE_MONITOR_CODEX_INACTIVE_THRESHOLD=0 um_vendor_active codex
+assert_exit_code "codex inactive: threshold=0 disables auto-detect (vendor stays active)" 0 "$?"
+# Note: threshold=0 means "no inactivity check", so codex stays active per env list
+
+# Codex inactive when explicitly removed from vendor list
+USAGE_MONITOR_VENDORS=claude CODEX_HOME="$TMP_CODEX" um_vendor_active codex
+assert_exit_code "codex inactive: not in vendor list" 1 "$?"
+
 _summary

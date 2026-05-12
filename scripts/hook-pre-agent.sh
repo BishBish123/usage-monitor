@@ -69,23 +69,41 @@ done
 [ -n "$pid_codex" ] && kill "$pid_codex" 2>/dev/null || true
 wait 2>/dev/null || true
 
-# One-shot read of decision + summary + reset for both vendors. Replaces the
-# previous 4× um_get_* + 2× python3 (~78 ms wasted) with 2× jq (~13 ms).
-IFS=$'\t' read -r claude_decision claude_summary claude_reset < <(um_get_all claude)
-IFS=$'\t' read -r codex_decision  codex_summary  codex_reset  < <(um_get_all codex)
+# Per-vendor active check: skip vendors the user isn't using right now (env
+# list filter + codex rollout-mtime auto-detect). Without this, a claude-only
+# user gets their Agent dispatches blocked by codex's quota — wrong.
+claude_decision="unknown"; claude_summary=""; claude_reset=""
+codex_decision="unknown";  codex_summary="";  codex_reset=""
+if um_vendor_active claude; then
+  IFS=$'\t' read -r claude_decision claude_summary claude_reset < <(um_get_all claude)
+fi
+if um_vendor_active codex; then
+  IFS=$'\t' read -r codex_decision codex_summary codex_reset < <(um_get_all codex)
+fi
 combined="$(combine_decisions "$claude_decision" "$codex_decision")"
+
+# Build vendor lines (only the active ones) — no empty bullets, no
+# stale-vendor reset times in the directive.
+vendor_lines=""
+[ -n "$claude_summary" ] && vendor_lines="- $claude_summary"
+[ -n "$codex_summary" ]  && vendor_lines="${vendor_lines:+$vendor_lines
+}- $codex_summary"
+
+reset_hint=""
+[ -n "$claude_reset" ] && reset_hint="Claude session reset: $claude_reset."
+[ -n "$codex_reset" ]  && reset_hint="${reset_hint:+$reset_hint }Codex 5h reset: $codex_reset."
+[ -z "$reset_hint" ] && reset_hint="(reset time unavailable)"
 
 case "$combined" in
   pause)
     # Build a strong directive. Claude sees this as the deny reason and per
     # its CLAUDE.md should ScheduleWakeup before retrying.
     reason="USAGE-MONITOR PAUSE: blocking subagent dispatch.
-- ${claude_summary}
-- ${codex_summary}
+$vendor_lines
 
 Required action before retrying any Agent dispatch:
 1. Save a checkpoint via TodoWrite describing what was about to be dispatched.
-2. Use ScheduleWakeup(delaySeconds=<seconds-until-reset+60>, reason='usage-monitor pause until reset', prompt=<your current /loop or autonomous-loop prompt; pass <<autonomous-loop-dynamic>> if you have no user prompt>) — pick the EARLIEST reset between Claude and Codex when both are limited. Claude session reset: ${claude_reset:-unknown}. Codex 5h reset: ${codex_reset:-unknown}.
+2. Use ScheduleWakeup(delaySeconds=<seconds-until-reset+60>, reason='usage-monitor pause until reset', prompt=<your current /loop or autonomous-loop prompt; pass <<autonomous-loop-dynamic>> if you have no user prompt>) — pick the EARLIEST reset when both are limited. $reset_hint
 3. Post one short status line to the user: 'usage limit hit, paused, will resume at <reset>'.
 4. On wake, this same hook will recheck and allow the dispatch when usage has reset."
     # Use exit 2 + stderr (the most reliable block per docs).
@@ -93,8 +111,12 @@ Required action before retrying any Agent dispatch:
     exit 2
     ;;
   warn)
-    # Inject a warning context but allow the dispatch.
-    ctx="USAGE-MONITOR WARN: ${claude_summary} | ${codex_summary}. Finish in-flight work; do not dispatch additional parallel subagents."
+    # Inject a warning context but allow the dispatch. Only mention vendors
+    # that are active.
+    ctx_parts=""
+    [ -n "$claude_summary" ] && ctx_parts="$claude_summary"
+    [ -n "$codex_summary" ]  && ctx_parts="${ctx_parts:+$ctx_parts | }$codex_summary"
+    ctx="USAGE-MONITOR WARN: $ctx_parts. Finish in-flight work; do not dispatch additional parallel subagents."
     esc_ctx=$(printf '%s' "$ctx" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read())[1:-1])' 2>/dev/null || \
       printf '%s' "$ctx" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e ':a;N;$!ba;s/\n/\\n/g')
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$esc_ctx"

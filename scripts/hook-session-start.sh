@@ -55,9 +55,15 @@ done
 [ -n "$pid_codex" ] && kill "$pid_codex" 2>/dev/null || true
 wait 2>/dev/null || true
 
-# 2× jq (one per vendor) replaces the previous 4 separate jq forks.
-IFS=$'\t' read -r claude_decision claude_summary _ < <(um_get_all claude)
-IFS=$'\t' read -r codex_decision  codex_summary  _ < <(um_get_all codex)
+# Per-vendor active check: skip vendors the user isn't using right now.
+claude_decision="unknown"; claude_summary=""
+codex_decision="unknown";  codex_summary=""
+if um_vendor_active claude; then
+  IFS=$'\t' read -r claude_decision claude_summary _ < <(um_get_all claude)
+fi
+if um_vendor_active codex; then
+  IFS=$'\t' read -r codex_decision codex_summary _ < <(um_get_all codex)
+fi
 combined="$(combine_decisions "$claude_decision" "$codex_decision")"
 
 # Build the additionalContext payload. Always informational at session start;
@@ -81,12 +87,23 @@ case "$combined" in
     ;;
 esac
 
+# Vendor lines: only mention active vendors. With one vendor inactive the
+# context shows just the active one — no empty bullets, no "codex: never
+# checked" noise to a claude-only user.
+vendor_lines=""
+[ -n "$claude_summary" ] && vendor_lines="- $claude_summary"
+[ -n "$codex_summary" ]  && vendor_lines="${vendor_lines:+$vendor_lines
+}- $codex_summary"
+# Threshold reminder also collapses to whichever vendors are reported.
+thresh_parts=""
+[ -n "$claude_summary" ] && thresh_parts="claude pause >${USAGE_MONITOR_CLAUDE_PAUSE_PCT:-93}% used | warn >${USAGE_MONITOR_CLAUDE_WARN_PCT:-85}%"
+[ -n "$codex_summary" ]  && thresh_parts="${thresh_parts:+$thresh_parts; }codex pause ≤${USAGE_MONITOR_CODEX_PAUSE_LEFT:-7}% left | warn ≤${USAGE_MONITOR_CODEX_WARN_LEFT:-15}%"
+
 ctx="${header}
-- ${claude_summary}
-- ${codex_summary}
+${vendor_lines}
 ${note}
 
-Thresholds: claude pause >${USAGE_MONITOR_CLAUDE_PAUSE_PCT:-93}% used | warn >${USAGE_MONITOR_CLAUDE_WARN_PCT:-85}%; codex pause ≤${USAGE_MONITOR_CODEX_PAUSE_LEFT:-7}% left | warn ≤${USAGE_MONITOR_CODEX_WARN_LEFT:-15}%."
+Thresholds: ${thresh_parts}."
 
 # Escape for JSON
 esc_ctx=$(printf '%s' "$ctx" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read())[1:-1])' 2>/dev/null || \
