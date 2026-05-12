@@ -69,29 +69,11 @@ done
 [ -n "$pid_codex" ] && kill "$pid_codex" 2>/dev/null || true
 wait 2>/dev/null || true
 
-claude_decision="$(um_get_decision claude)"
-codex_decision="$(um_get_decision codex)"
-claude_summary="$(um_get_summary claude)"
-codex_summary="$(um_get_summary codex)"
+# One-shot read of decision + summary + reset for both vendors. Replaces the
+# previous 4× um_get_* + 2× python3 (~78 ms wasted) with 2× jq (~13 ms).
+IFS=$'\t' read -r claude_decision claude_summary claude_reset < <(um_get_all claude)
+IFS=$'\t' read -r codex_decision  codex_summary  codex_reset  < <(um_get_all codex)
 combined="$(combine_decisions "$claude_decision" "$codex_decision")"
-
-# Try to read reset times to suggest a concrete wake delay.
-claude_reset=$(um_json_get "$(um_cache_path claude)" "fields" "{}" \
-  | python3 -c 'import sys,json
-try:
-  d=json.loads(sys.stdin.read())
-  print(d.get("session_reset",""))
-except Exception:
-  print("")
-' 2>/dev/null || true)
-codex_reset=$(um_json_get "$(um_cache_path codex)" "fields" "{}" \
-  | python3 -c 'import sys,json
-try:
-  d=json.loads(sys.stdin.read())
-  print(d.get("fivehour_reset",""))
-except Exception:
-  print("")
-' 2>/dev/null || true)
 
 case "$combined" in
   pause)

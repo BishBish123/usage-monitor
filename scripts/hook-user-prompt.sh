@@ -34,10 +34,19 @@ last_file="$state_dir/last-prompt-injection.ts"
 
 now=$(um_now_epoch)
 last=0
-[ -f "$last_file" ] && last=$(cat "$last_file" 2>/dev/null || echo 0)
+if [ -f "$last_file" ]; then
+  last=$(cat "$last_file" 2>/dev/null || echo 0)
+  # Guard against corrupted state: a half-written or non-numeric value would
+  # crash the arithmetic at `$((now - last))` below. Treat any non-int as 0.
+  case "$last" in
+    ''|*[!0-9]*) last=0 ;;
+  esac
+fi
 
-claude_decision="$(um_get_decision claude)"
-codex_decision="$(um_get_decision codex)"
+# 2× jq (one per vendor) — gets decision + summary in one fork each so the
+# warn/pause inject path below doesn't pay another two jq calls.
+IFS=$'\t' read -r claude_decision claude_summary _ < <(um_get_all claude)
+IFS=$'\t' read -r codex_decision  codex_summary  _ < <(um_get_all codex)
 combined="$(combine_decisions "$claude_decision" "$codex_decision")"
 
 # Always inject when in pause state (cheap, no refresh). Throttle warn/ok.
@@ -61,8 +70,6 @@ if [ "$should_inject" = "false" ]; then
   exit 0
 fi
 
-claude_summary="$(um_get_summary claude)"
-codex_summary="$(um_get_summary codex)"
 ctx="usage-monitor (${combined}): ${claude_summary} | ${codex_summary}"
 
 # Update the throttle file

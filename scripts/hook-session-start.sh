@@ -55,10 +55,9 @@ done
 [ -n "$pid_codex" ] && kill "$pid_codex" 2>/dev/null || true
 wait 2>/dev/null || true
 
-claude_summary="$(um_get_summary claude)"
-codex_summary="$(um_get_summary codex)"
-claude_decision="$(um_get_decision claude)"
-codex_decision="$(um_get_decision codex)"
+# 2× jq (one per vendor) replaces the previous 4 separate jq forks.
+IFS=$'\t' read -r claude_decision claude_summary _ < <(um_get_all claude)
+IFS=$'\t' read -r codex_decision  codex_summary  _ < <(um_get_all codex)
 combined="$(combine_decisions "$claude_decision" "$codex_decision")"
 
 # Build the additionalContext payload. Always informational at session start;
