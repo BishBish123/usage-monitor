@@ -24,7 +24,18 @@ Three Claude Code hooks do the heavy lifting:
 | `PreToolUse(Agent)` | before every subagent dispatch | Reads the cached state (refresh if >60s old). If Claude is `>93% used` or Codex is `≤7% left`, **blocks the dispatch** with a directive telling Claude to `ScheduleWakeup` until the reset |
 | `UserPromptSubmit` | every user turn | Throttled (15 min). Injects a status line if either vendor is in `warn` or `pause` band. Always re-injects on `pause` (ignores throttle) |
 
-The actual `/usage` and `/status` panels live behind interactive TUIs that can't be queried from a non-TTY shell. The plugin works around this by spawning each tool in a detached `tmux` session, dismissing any blocking prompts, sending the slash command, and capturing the rendered pane. Cached results have a 60 s TTL so we don't spin up tmux more than once per minute.
+Under the hood, each "refresh" goes through a layered fallback chain — fastest first, slowest as last resort:
+
+**Codex** (three tiers):
+1. **JSONL tail** (~10–60 ms) — reads the most recent `rate_limits` line from `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, which Codex writes on every assistant turn. No subprocess spawn, no auth, no network.
+2. **JSON-RPC** (~400 ms) — spawns `codex app-server --listen stdio://` and calls `account/rateLimits/read`.
+3. **TUI scrape** (~12–20 s) — last resort: drives the real `codex` TUI in tmux and screen-scrapes `/status`.
+
+**Claude** (two tiers):
+1. **HTTP fast-path** (~250 ms) — reads the OAuth token from the macOS keychain and hits `https://api.anthropic.com/api/oauth/usage` directly. Distinct exit codes for HTTP 401/429/empty-buckets so the cache layer can react appropriately.
+2. **TUI scrape** (~12–20 s) — last resort.
+
+Per-vendor refresh is wrapped in an atomic `mkdir`-based stampede lock, so N concurrent SessionStart hooks (multi-terminal resume) collapse to one upstream call. Cache TTL defaults to 60 s. On HTTP 429 with no usable cache, the cache layer writes a synthetic `rate-limited` entry rather than retrying the (same-endpoint) TUI.
 
 ## What gets installed
 
@@ -40,59 +51,81 @@ usage-monitor/
 │   ├── hook-pre-agent.sh
 │   ├── hook-user-prompt.sh
 │   └── lib/
-│       ├── common.sh          # state dir, json helpers
-│       ├── parse-usage.sh     # pure parsers for both panel formats
-│       ├── decide-action.sh   # threshold logic → ok / warn / pause
-│       └── usage-cache.sh     # cached refresh wrapper
+│       ├── common.sh             # state dir, json helpers, rotating debug log
+│       ├── parse-usage.sh        # pure parsers for both TUI panel formats
+│       ├── decide-action.sh      # threshold logic → ok / warn / pause
+│       ├── usage-cache.sh        # cache + per-vendor refresh stampede lock
+│       ├── fetch-claude-http.sh  # tier-1 claude: keychain → /api/oauth/usage
+│       ├── fetch-codex-jsonl.sh  # tier-1 codex: tail rollout-*.jsonl
+│       ├── fetch-codex-rpc.sh    # tier-2 codex: shim around the python RPC
+│       └── fetch-codex-rpc.py    # tier-2 codex: app-server JSON-RPC client
 ├── commands/
 │   ├── status.md              # /usage-monitor:status
 │   └── refresh.md             # /usage-monitor:refresh
 └── tests/
-    ├── unit/                  # 64 tests, no TUI, <2s
-    ├── integration/           # 31 tests, hooks + real TUI
+    ├── unit/                  # 187 tests across 8 files, no TUI, <5s
+    ├── integration/           # 76 tests across 5 files, hooks + real TUI
     └── run-all.sh
 ```
 
 ## Requirements
 
-- `tmux` (`brew install tmux` / `apt install tmux`)
-- `claude` (Claude Code CLI) for the Claude check
-- `codex` (Codex CLI) for the Codex check
-- `python3` (preferred) or basic POSIX tools for JSON output construction
-- `jq` is used opportunistically; the plugin falls back to grep/sed if absent
+- `claude` (Claude Code CLI) — required
+- `codex` (Codex CLI) — required for the Codex check
+- `python3` — required (drives the codex JSON-RPC fast-path and JSON encoding)
+- `jq` — recommended (used by the cache layer; required by some test paths)
+- `curl` — required for the Claude HTTP fast-path (preinstalled on macOS/most Linux)
+- `tmux` — only required for the slow-path TUI fallback (`brew install tmux` / `apt install tmux`)
+
+The plugin works on macOS today. The Claude fast-path reads OAuth credentials from the macOS keychain; on Linux it falls back to the TUI scrape until a `~/.claude/.credentials.json` reader is added.
 
 ## Install
 
-### Manual install (current)
+### Recommended: via plugin marketplace
 
-Clone the repo to a location of your choice:
-
-```bash
-git clone https://github.com/BishBish123/claude-usage-monitor ~/projects/usage-monitor
-```
-
-Then register it in your `~/.claude/settings.json` under `plugins`:
-
-```json
-{
-  "plugins": {
-    "usage-monitor": {
-      "path": "/Users/<you>/projects/usage-monitor"
-    }
-  }
-}
-```
-
-Restart Claude Code (or run `/plugin reload`) and the hooks/skills/commands become active.
-
-### Via plugin marketplace (planned)
-
-A `marketplace.json` manifest will be added in a future release so users can install via:
+In any Claude Code session, run:
 
 ```
 /plugin marketplace add BishBish123/claude-usage-monitor
 /plugin install usage-monitor
 ```
+
+That's it. Hooks, skills, and slash commands become active immediately — no settings.json edits required, no restart needed.
+
+To update later: `/plugin update usage-monitor`. To remove: `/plugin uninstall usage-monitor`.
+
+### Try without installing (per-session)
+
+If you just want to evaluate it without committing to a permanent install, clone the repo and pass `--plugin-dir` once:
+
+```bash
+git clone https://github.com/BishBish123/claude-usage-monitor ~/projects/claude-usage-monitor
+claude --plugin-dir ~/projects/claude-usage-monitor
+```
+
+The plugin loads for that session only — no changes to `~/.claude/settings.json`.
+
+### Hand-edit settings.json (legacy / advanced)
+
+Only needed if you want a permanent install but cannot use `/plugin install`:
+
+```bash
+git clone https://github.com/BishBish123/claude-usage-monitor ~/projects/claude-usage-monitor
+```
+
+Then add to your `~/.claude/settings.json`:
+
+```json
+{
+  "plugins": {
+    "usage-monitor": {
+      "path": "/Users/<you>/projects/claude-usage-monitor"
+    }
+  }
+}
+```
+
+Restart Claude Code (or run `/plugin reload`).
 
 ## Use
 
@@ -142,6 +175,13 @@ Override defaults via env vars (set in your shell profile or `.claude/settings.j
 | `USAGE_MONITOR_PRE_AGENT_TIMEOUT` | `25` |
 | `USAGE_MONITOR_STATE_DIR` | `~/.claude/usage-monitor-state` |
 | `USAGE_MONITOR_DEBUG` | `0` (set `1` to log to `<state-dir>/debug.log`) |
+| `USAGE_MONITOR_DEBUG_LOG_MAX_BYTES` | `1048576` (1 MiB rotation threshold) |
+| `USAGE_MONITOR_DISABLE_FAST` | `0` (set `1` to skip HTTP/RPC/JSONL paths and force the slow TUI scrape) |
+| `USAGE_MONITOR_FAST_TIMEOUT` | `5` (seconds; curl `--max-time` for the claude HTTP path) |
+| `USAGE_MONITOR_RATELIMIT_STALE_SECONDS` | `600` (after a 429, keep the existing cache up to this age before writing a synthetic entry) |
+| `USAGE_MONITOR_REFRESH_LOCK_WAIT` | `30` (per-vendor stampede lock — max wait for a sibling refresh) |
+| `USAGE_MONITOR_REFRESH_LOCK_STALE` | `60` (lock dirs older than this are stolen — assumes holder died) |
+| `USAGE_MONITOR_CODEX_JSONL_MAX_STALE` | `600` (max age in seconds of the newest rollout-*.jsonl before falling through to RPC) |
 
 You can also override the underlying check scripts:
 

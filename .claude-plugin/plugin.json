@@ -1,7 +1,7 @@
 {
   "name": "usage-monitor",
-  "version": "0.1.0",
-  "description": "Auto-monitor Claude Code and Codex usage limits during long sessions. Hooks check usage at session start and before subagent dispatches; auto-pause via deny when nearing the cap.",
+  "version": "0.2.0",
+  "description": "Auto-monitor Claude Code and Codex usage limits during long sessions. Sub-second checks via OAuth HTTP (claude) and JSONL tail (codex), with TUI scrape as fallback. Per-vendor stampede lock collapses concurrent refreshes. Auto-pause via deny when nearing the cap.",
   "author": {
     "name": "BishBish123",
     "email": "bisharaayoub12@gmail.com"
