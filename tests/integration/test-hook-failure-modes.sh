@@ -13,7 +13,13 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 TMP_STATE="$(mktemp -d -t usage-monitor-fail-XXXX)"
 export USAGE_MONITOR_STATE_DIR="$TMP_STATE"
 export CLAUDE_PLUGIN_ROOT="$ROOT"
-trap 'rm -rf "$TMP_STATE"' EXIT
+# Sandbox the codex jsonl fast-path: point at an empty dir so the fetcher
+# exits 2 ("no rollouts") without reading the user's real ~/.codex/sessions.
+# Without this, tests that aim to trigger "all checks fail → fail open" can
+# accidentally succeed via JSONL using the user's live codex usage data.
+TMP_CODEX_HOME="$(mktemp -d -t usage-monitor-fail-codex-XXXX)"
+export CODEX_HOME="$TMP_CODEX_HOME"
+trap 'rm -rf "$TMP_STATE" "$TMP_CODEX_HOME"' EXIT
 
 # Helper to seed a vendor cache
 _seed() {

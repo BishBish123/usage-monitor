@@ -27,6 +27,19 @@ if ! command -v tmux >/dev/null 2>&1 || ! command -v claude >/dev/null 2>&1; the
   exit 0
 fi
 
+# Check that the usage-monitor plugin is actually enabled in the user's
+# Claude Code config. If not, the spawned claude session won't load this
+# plugin and SessionStart hooks won't fire — there'd be nothing to test.
+_settings="$HOME/.claude/settings.json"
+if [ -f "$_settings" ] && command -v jq >/dev/null 2>&1; then
+  if ! jq -e '.enabledPlugins | to_entries | map(select(.key | test("usage-monitor"))) | map(.value) | any' \
+       "$_settings" >/dev/null 2>&1; then
+    _skip "usage-monitor not enabled in ~/.claude/settings.json (plugin install required)"
+    _summary
+    exit 0
+  fi
+fi
+
 # Use a private state dir so we don't disturb the user's actual cache. The
 # hook scripts honor USAGE_MONITOR_STATE_DIR.
 TEST_STATE="$(mktemp -d -t usage-monitor-live-XXXX)"
@@ -35,16 +48,18 @@ trap 'rm -rf "$TEST_STATE"; tmux kill-session -t um-live-test 2>/dev/null' EXIT
 # Pre-condition: state dir is empty
 [ -z "$(ls -A "$TEST_STATE" 2>/dev/null)" ] || _fail "pre-state-dir-empty" "leftover files"
 
-# Spawn a claude session in tmux with USAGE_MONITOR_STATE_DIR pointing at
-# our test dir. The plugin's SessionStart hook should fire and write
-# claude.json + codex.json under that dir.
+# Spawn an INTERACTIVE claude session (not --print) in tmux. SessionStart
+# hooks don't fire in --print mode, so we need a real interactive session.
+# We let it sit briefly while the hook fires, then quit gracefully.
 tmux kill-session -t um-live-test 2>/dev/null || true
-tmux new-session -d -s um-live-test -x 200 -y 50 \
-  "USAGE_MONITOR_STATE_DIR='$TEST_STATE' USAGE_MONITOR_DEBUG=1 USAGE_MONITOR_SESSION_START_TIMEOUT=40 claude --print --model claude-haiku-4-5-20251001 'echo done'"
+tmux new-session -d -s um-live-test -x 200 -y 50 -e USAGE_MONITOR_STATE_DIR="$TEST_STATE" \
+  -e USAGE_MONITOR_DEBUG=1 -e USAGE_MONITOR_SESSION_START_TIMEOUT=40 \
+  "claude --model claude-haiku-4-5-20251001"
 
-# Wait up to 80 s for the SessionStart hook to write BOTH state files.
-# Codex check usually completes in ~12-18s; claude check usually in ~25-35s.
-deadline=$(( $(date +%s) + 80 ))
+# Wait up to 60 s for the SessionStart hook to write BOTH state files.
+# Even with the new fast-paths (jsonl/http <1s), the TUI startup adds a few
+# seconds before SessionStart fires. 60s is generous.
+deadline=$(( $(date +%s) + 60 ))
 codex_at=""
 claude_at=""
 while [ "$(date +%s)" -lt "$deadline" ]; do
