@@ -32,10 +32,12 @@ EOF
 # 1. Hook script invoked with empty stdin (no JSON event)
 ############################################################################
 
-_seed claude ok "claude: ok"
-_seed codex  ok "codex: ok"
+# v0.2.2: SessionStart is silent on combined=ok. Seed warn-state so the
+# "still emits valid context" check actually exercises the inject path.
+_seed claude warn "claude: 88% used (warn)"
+_seed codex  ok   "codex: ok"
 
-out=$(printf '' | "$ROOT/scripts/hook-pre-agent.sh" 2>&1); rc=$?
+out=$(printf '' | "$ROOT/scripts/hook-pre-tool.sh" 2>&1); rc=$?
 assert_exit_code "PreToolUse with empty stdin: exit 0 (allow)" 0 "$rc"
 
 out=$(printf '' | "$ROOT/scripts/hook-user-prompt.sh" 2>&1); rc=$?
@@ -51,7 +53,7 @@ assert_contains "SessionStart with empty stdin: still emits valid context" \
 ############################################################################
 
 bogus='{"this is not": valid'
-out=$(printf '%s' "$bogus" | "$ROOT/scripts/hook-pre-agent.sh" 2>&1); rc=$?
+out=$(printf '%s' "$bogus" | "$ROOT/scripts/hook-pre-tool.sh" 2>&1); rc=$?
 assert_exit_code "PreToolUse with malformed JSON: exit 0 (allow)" 0 "$rc"
 
 out=$(printf '%s' "$bogus" | "$ROOT/scripts/hook-user-prompt.sh" 2>&1); rc=$?
@@ -61,7 +63,7 @@ assert_exit_code "UserPromptSubmit with malformed JSON: exit 0" 0 "$rc"
 # 3. Hook script invoked with no tool_name field at all
 ############################################################################
 
-out=$(echo '{"random":"event"}' | "$ROOT/scripts/hook-pre-agent.sh" 2>&1); rc=$?
+out=$(echo '{"random":"event"}' | "$ROOT/scripts/hook-pre-tool.sh" 2>&1); rc=$?
 # Empty tool_name → fall through to the case "" branch → run the check
 assert_exit_code "PreToolUse with no tool_name: exit 0 (treats as Agent)" 0 "$rc"
 
@@ -78,7 +80,7 @@ out=$(echo '{"tool_name":"Agent","tool_input":{"prompt":"x"}}' | \
   CLAUDE_USAGE_BIN=/bin/false-this-bin-does-not-exist \
   CODEX_USAGE_BIN=/bin/false-this-bin-does-not-exist \
   USAGE_MONITOR_PRE_AGENT_TIMEOUT=5 \
-  "$ROOT/scripts/hook-pre-agent.sh" 2>&1); rc=$?
+  "$ROOT/scripts/hook-pre-tool.sh" 2>&1); rc=$?
 # When checks fail, decision is unknown → hook allows (exit 0). The CRITICAL
 # property: we should NEVER block on unknown state, only on explicit pause.
 assert_exit_code "PreToolUse when checks fail: exit 0 (fail-open)" 0 "$rc"
@@ -93,7 +95,7 @@ _seed codex  pause "codex: 5% left (pause)"
 # A Bash tool call should pass through cleanly even when in pause state
 for tool in Bash Read Write Edit Glob Grep TodoWrite WebFetch; do
   out=$(echo "{\"tool_name\":\"$tool\",\"tool_input\":{}}" | \
-    "$ROOT/scripts/hook-pre-agent.sh" 2>&1); rc=$?
+    "$ROOT/scripts/hook-pre-tool.sh" 2>&1); rc=$?
   assert_exit_code "PreToolUse $tool in pause state: exit 0 (only Agent/Task gated)" 0 "$rc"
 done
 
@@ -176,7 +178,7 @@ cat > "$TMP_STATE/claude.json" <<EOF
 {"ts":$((now-59)),"ok":true,"decision":"ok","summary":"under TTL"}
 EOF
 out=$(echo '{"tool_name":"Agent","tool_input":{}}' | \
-  USAGE_MONITOR_CACHE_TTL=60 "$ROOT/scripts/hook-pre-agent.sh" 2>&1); rc=$?
+  USAGE_MONITOR_CACHE_TTL=60 "$ROOT/scripts/hook-pre-tool.sh" 2>&1); rc=$?
 assert_exit_code "Cache 59s old, TTL=60: hook uses cache, exit 0" 0 "$rc"
 
 # Now write a cache file with ts = now-61 (stale, would refresh)
@@ -190,7 +192,7 @@ out=$(echo '{"tool_name":"Agent","tool_input":{}}' | \
   CODEX_USAGE_BIN=/bin/false-this-bin-does-not-exist \
   USAGE_MONITOR_CACHE_TTL=60 \
   USAGE_MONITOR_PRE_AGENT_TIMEOUT=5 \
-  "$ROOT/scripts/hook-pre-agent.sh" 2>&1); rc=$?
+  "$ROOT/scripts/hook-pre-tool.sh" 2>&1); rc=$?
 assert_exit_code "Cache 61s old + failed refresh: hook still exits 0 (no false-pause)" 0 "$rc"
 
 _summary

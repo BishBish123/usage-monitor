@@ -13,11 +13,11 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Agent|Task",
+        "matcher": "Agent|Task|Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/hook-pre-agent.sh",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/hook-pre-tool.sh",
             "timeout": 30
           }
         ]

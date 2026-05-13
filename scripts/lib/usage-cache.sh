@@ -612,6 +612,160 @@ um_get_all() {
   printf '%s\t%s\t%s\n' "$d" "$s" "$r"
 }
 
+# --- Wake-marker mechanism --------------------------------------------------
+#
+# When PreToolUse blocks a dispatch on vendor X's pause, it records the reset
+# epoch in $state_dir/wake-<vendor>.until. On every hook fire, all three hook
+# scripts call um_check_wake_markers() near the top — if any marker's epoch
+# has passed, the corresponding vendor's cache is force-invalidated, the
+# marker is removed, and a "vendor reset" notice is printed to stdout (the
+# hook then folds that notice into its inject context).
+#
+# This gives the "pause and continue" guarantee even when Claude's
+# ScheduleWakeup directive is forgotten / ignored / not present (one-shot
+# subagent). No OS-level cron/at scheduling required — the polling is
+# amortized into the hook fires that are already happening.
+
+# Parse a human-readable reset string back into an epoch. Tolerates the three
+# formats we emit:
+#   "06:54"                  — codex 5h (next occurrence today or tomorrow)
+#   "20:29 on 5 May"         — codex weekly (next occurrence this year or next)
+#   "Resets 2:40am (TZ)"     — claude session/week
+#   "Resets 9am (TZ)"        — claude with minutes=00 (am/pm only)
+# Returns the epoch on stdout; nothing on failure. Defaults to NOTHING (not a
+# fallback) so callers can pick their own fallback policy.
+_um_parse_reset_to_epoch() {
+  local reset_string="$1"
+  [ -z "$reset_string" ] && return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  python3 - "$reset_string" <<'PY' 2>/dev/null
+import sys, re, time, datetime
+s = sys.argv[1].strip()
+now = int(time.time())
+
+def emit(dt):
+    e = int(dt.timestamp())
+    print(e); sys.exit(0)
+
+# Codex 5h: "HH:MM"
+m = re.fullmatch(r'(\d{1,2}):(\d{2})', s)
+if m:
+    h, mn = int(m.group(1)), int(m.group(2))
+    n = datetime.datetime.now()
+    t = n.replace(hour=h, minute=mn, second=0, microsecond=0)
+    if t.timestamp() <= now:
+        t += datetime.timedelta(days=1)
+    emit(t)
+
+# Codex weekly: "HH:MM on D Mon" e.g. "20:29 on 5 May"
+m = re.fullmatch(r'(\d{1,2}):(\d{2}) on (\d+) (\w{3})', s)
+if m:
+    h, mn = int(m.group(1)), int(m.group(2))
+    day, mon = int(m.group(3)), m.group(4)
+    n = datetime.datetime.now()
+    for yr in (n.year, n.year + 1):
+        try:
+            t = datetime.datetime.strptime(f'{day} {mon} {yr} {h:02d}:{mn:02d}',
+                                           '%d %b %Y %H:%M')
+            if t.timestamp() > now:
+                emit(t)
+        except ValueError:
+            pass
+
+# Claude: "Resets 2:40am (TZ)" or "Resets 9am (TZ)"
+m = re.fullmatch(r'Resets (\d{1,2})(?::(\d{2}))?(am|pm) \((.+)\)', s, re.IGNORECASE)
+if m:
+    h = int(m.group(1))
+    mn = int(m.group(2) or 0)
+    ampm = m.group(3).lower()
+    if ampm == 'pm' and h < 12: h += 12
+    elif ampm == 'am' and h == 12: h = 0
+    tz_name = m.group(4)
+    try:
+        import zoneinfo  # Python 3.9+
+        tz = zoneinfo.ZoneInfo(tz_name)
+        n = datetime.datetime.now(tz=tz)
+        t = n.replace(hour=h, minute=mn, second=0, microsecond=0)
+        if t.timestamp() <= now:
+            t += datetime.timedelta(days=1)
+        emit(t)
+    except Exception:
+        # zoneinfo missing or unknown TZ: fall back to local-time interpretation
+        n = datetime.datetime.now()
+        t = n.replace(hour=h, minute=mn, second=0, microsecond=0)
+        if t.timestamp() <= now:
+            t += datetime.timedelta(days=1)
+        emit(t)
+
+sys.exit(1)
+PY
+}
+
+# Write a wake marker for $1 (vendor) with reset epoch $2.
+um_write_wake_marker() {
+  local vendor="$1" reset_epoch="$2"
+  local file
+  file="$(um_state_dir)/wake-${vendor}.until"
+  printf '%s\n' "$reset_epoch" > "$file" 2>/dev/null || true
+}
+
+# Invalidate a vendor's cache so the next read forces a fresh refresh.
+um_invalidate_cache() {
+  local vendor="$1"
+  local file
+  file="$(um_cache_path "$vendor")"
+  [ -f "$file" ] || return 0
+  # Easiest invalidation: write ts=0 with a wake-trigger source so the next
+  # um_cache_fresh check returns "stale" and a refresh kicks off.
+  um_write_cache "$vendor" false "" "{}" "unknown" \
+    "${vendor}: wake reset detected, refresh pending" "wake-trigger" \
+    2>/dev/null || true
+}
+
+# Check all wake-*.until files in the state dir. For each whose epoch has
+# passed (or is malformed), invalidate the vendor's cache, remove the marker,
+# and emit a one-line "vendor X reset" notice on stdout. Hooks read stdout
+# and fold it into their inject context.
+#
+# Designed to be SAFE under failure: any unexpected condition (missing dir,
+# unparseable file, missing util) results in silent no-op + cleanup. We never
+# want this to wedge a hook fire.
+um_check_wake_markers() {
+  local state_dir now file vendor epoch
+  state_dir="$(um_state_dir)"
+  [ -d "$state_dir" ] || return 0
+  now=$(date +%s 2>/dev/null) || return 0
+
+  # Iterate the markers. Bash 3.2-safe: avoid `for f in glob` if glob has no
+  # match (would yield literal pattern). Use a find pipeline instead.
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    [ -f "$file" ] || continue
+    # Extract vendor from filename: wake-<vendor>.until
+    vendor="${file##*/wake-}"
+    vendor="${vendor%.until}"
+    [ -z "$vendor" ] && { rm -f "$file" 2>/dev/null; continue; }
+
+    epoch=$(head -1 "$file" 2>/dev/null | tr -d '[:space:]')
+    case "$epoch" in
+      ''|*[!0-9]*)
+        # Garbage / empty: remove silently so it doesn't haunt every fire
+        rm -f "$file" 2>/dev/null
+        continue
+        ;;
+    esac
+
+    if [ "$epoch" -le "$now" ]; then
+      # Reset window has passed: invalidate cache + remove marker + emit notice
+      um_invalidate_cache "$vendor"
+      rm -f "$file" 2>/dev/null
+      printf 'usage-monitor: %s reset window passed — you can retry\n' "$vendor"
+    fi
+  done < <(find "$state_dir" -maxdepth 1 -name 'wake-*.until' -type f 2>/dev/null)
+
+  return 0
+}
+
 if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
   case "${1:-}" in
     refresh-claude) um_refresh_claude ;;
@@ -619,6 +773,7 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
     get-state)      um_get_state "$2" ;;
     get-decision)   um_get_decision "$2" ;;
     get-summary)    um_get_summary "$2" ;;
-    *) echo "usage: $0 {refresh-claude|refresh-codex|get-state V|get-decision V|get-summary V}" >&2; exit 64 ;;
+    check-wake)     um_check_wake_markers ;;
+    *) echo "usage: $0 {refresh-claude|refresh-codex|get-state V|get-decision V|get-summary V|check-wake}" >&2; exit 64 ;;
   esac
 fi

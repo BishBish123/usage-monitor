@@ -1,7 +1,7 @@
 {
   "name": "usage-monitor",
-  "version": "0.2.1",
-  "description": "Auto-monitor Claude Code and Codex usage limits during long sessions. Sub-second checks via OAuth HTTP (claude) and JSONL tail (codex), with TUI scrape as fallback. Per-vendor stampede lock collapses concurrent refreshes. Auto-pause via deny when nearing the cap.",
+  "version": "0.2.2",
+  "description": "Auto-monitor Claude Code and Codex usage limits during long sessions. Per-tool gating: Agent/Task and Bash `claude`/`codex` calls block when their vendor hits pause; other tools pass through. Wake-marker files detect reset events on next hook fire so long tasks can pause and continue. Sub-second checks via OAuth HTTP (claude) and JSONL tail (codex).",
   "author": {
     "name": "BishBish123",
     "email": "bisharaayoub12@gmail.com"

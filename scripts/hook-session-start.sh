@@ -55,6 +55,11 @@ done
 [ -n "$pid_codex" ] && kill "$pid_codex" 2>/dev/null || true
 wait 2>/dev/null || true
 
+# Wake-marker check: if a paused vendor's reset window has passed, this
+# invalidates the relevant cache and emits a "X reset, you can retry" notice
+# that we fold into the inject context below.
+wake_notice="$(um_check_wake_markers 2>/dev/null || true)"
+
 # Per-vendor active check: skip vendors the user isn't using right now.
 claude_decision="unknown"; claude_summary=""
 codex_decision="unknown";  codex_summary=""
@@ -66,8 +71,14 @@ if um_vendor_active codex; then
 fi
 combined="$(combine_decisions "$claude_decision" "$codex_decision")"
 
-# Build the additionalContext payload. Always informational at session start;
-# the strong "PAUSE" enforcement happens in the PreToolUse hook for Agent.
+# v0.2.2: silent on ok-state (unless a wake notice fired). The "everything is
+# fine" 5-line block wastes ~300 tokens per session for no information gain;
+# user can /usage-monitor:status to confirm the plugin is alive.
+if [ "$combined" = "ok" ] && [ -z "$wake_notice" ]; then
+  exit 0
+fi
+
+# Build the additionalContext payload for warn/pause/unknown/(or wake-notice).
 case "$combined" in
   pause)
     header="USAGE-MONITOR (CRITICAL)"
@@ -99,9 +110,14 @@ thresh_parts=""
 [ -n "$claude_summary" ] && thresh_parts="claude pause >${USAGE_MONITOR_CLAUDE_PAUSE_PCT:-93}% used | warn >${USAGE_MONITOR_CLAUDE_WARN_PCT:-85}%"
 [ -n "$codex_summary" ]  && thresh_parts="${thresh_parts:+$thresh_parts; }codex pause ≤${USAGE_MONITOR_CODEX_PAUSE_LEFT:-7}% left | warn ≤${USAGE_MONITOR_CODEX_WARN_LEFT:-15}%"
 
+# Fold in wake notice if any vendor just reset
+wake_section=""
+[ -n "$wake_notice" ] && wake_section="
+${wake_notice}"
+
 ctx="${header}
 ${vendor_lines}
-${note}
+${note}${wake_section}
 
 Thresholds: ${thresh_parts}."
 

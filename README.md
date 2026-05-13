@@ -20,9 +20,9 @@ Three Claude Code hooks do the heavy lifting:
 
 | Hook | Fires | What it does |
 |---|---|---|
-| `SessionStart` | session opens | Runs both Claude `/usage` and Codex `/status` in parallel, injects a status line into the session context |
-| `PreToolUse(Agent)` | before every subagent dispatch | Reads the cached state (refresh if >60s old). If Claude is `>93% used` or Codex is `≤7% left`, **blocks the dispatch** with a directive telling Claude to `ScheduleWakeup` until the reset |
-| `UserPromptSubmit` | every user turn | Throttled (15 min). Injects a status line if either vendor is in `warn` or `pause` band. Always re-injects on `pause` (ignores throttle) |
+| `SessionStart` | session opens | Runs both Claude `/usage` and Codex `/status` in parallel. **Silent on the ok-state common case** (since v0.2.2). Injects a status block when any vendor is in warn or pause band. |
+| `PreToolUse` | before `Agent`, `Task`, `Bash` calls | Per-tool vendor routing (v0.2.2): `Agent`/`Task` → claude; `Bash` whose first word is `claude`/`codex` → that vendor; everything else passes through. If the resolved vendor is in pause, **blocks the call** with a `ScheduleWakeup` directive and writes a wake-marker file. Cache refresh if stale. |
+| `UserPromptSubmit` | every user turn | Reads cached state. Pause-band throttled to 5 min (v0.2.2 — was every-message before); warn-band still 15 min. Wake-marker hits inject regardless of throttle. |
 
 Under the hood, each "refresh" goes through a layered fallback chain — fastest first, slowest as last resort:
 
@@ -37,6 +37,8 @@ Under the hood, each "refresh" goes through a layered fallback chain — fastest
 
 Per-vendor refresh is wrapped in an atomic `mkdir`-based stampede lock, so N concurrent SessionStart hooks (multi-terminal resume) collapse to one upstream call. Cache TTL defaults to 60 s. On HTTP 429 with no usable cache, the cache layer writes a synthetic `rate-limited` entry rather than retrying the (same-endpoint) TUI.
 
+**Pause-and-continue (v0.2.2):** When a tool dispatch gets blocked on pause, the hook writes `$state_dir/wake-<vendor>.until` containing the reset epoch. Every subsequent hook fire (cheap — one stat + numeric compare per file) checks whether any wake marker's reset window has passed. When it does, the corresponding cache is force-invalidated, the marker is removed, and a "vendor X reset — you can retry" notice is folded into the next inject. This makes the auto-resume work even when Claude doesn't obey the `ScheduleWakeup` directive (e.g., for one-shot subagents without the discipline).
+
 ## What gets installed
 
 ```
@@ -48,7 +50,7 @@ usage-monitor/
 ├── hooks/hooks.json           # Wires the three hook scripts
 ├── scripts/
 │   ├── hook-session-start.sh
-│   ├── hook-pre-agent.sh
+│   ├── hook-pre-tool.sh          # per-tool vendor gating + wake-marker write
 │   ├── hook-user-prompt.sh
 │   └── lib/
 │       ├── common.sh             # state dir, json helpers, rotating debug log
@@ -179,7 +181,8 @@ Override defaults via env vars (set in your shell profile or `.claude/settings.j
 | `USAGE_MONITOR_CODEX_WARN_LEFT` | `15` |
 | `USAGE_MONITOR_CODEX_PAUSE_LEFT` | `7` |
 | `USAGE_MONITOR_CACHE_TTL` | `60` (seconds) |
-| `USAGE_MONITOR_PROMPT_THROTTLE` | `900` (15 min, for UserPromptSubmit) |
+| `USAGE_MONITOR_PROMPT_THROTTLE` | `900` (warn-band UserPromptSubmit throttle in seconds; 15 min) |
+| `USAGE_MONITOR_PAUSE_THROTTLE` | `300` (pause-band UserPromptSubmit throttle in seconds; 5 min) |
 | `USAGE_MONITOR_SESSION_START_TIMEOUT` | `30` (cap on parallel refresh wait) |
 | `USAGE_MONITOR_PRE_AGENT_TIMEOUT` | `25` |
 | `USAGE_MONITOR_STATE_DIR` | `~/.claude/usage-monitor-state` |

@@ -134,6 +134,73 @@ um_vendor_active() {
   esac
 }
 
+# --- Tool-to-vendor mapping (per-tool gating) --------------------------------
+#
+# v0.2.2 stopped using "strictest wins" for blocking decisions. Instead, every
+# tool call resolves to a specific vendor (or "no vendor" = don't gate), and
+# only that vendor's state contributes to the block decision. This prevents
+# claude Agent dispatches from being blocked by codex pause when the user
+# isn't even invoking codex in that dispatch.
+#
+# Inputs:
+#   $1 = tool_name (Agent, Task, Bash, WebFetch, ...)
+#   $2 = tool_input JSON (used for Bash command parsing; optional)
+# Output: 'claude', 'codex', or '' (empty = no gating)
+um_tool_vendor() {
+  local tool="$1" input_json="${2:-}"
+  case "$tool" in
+    Agent|Task)
+      # Host-mediated subagent dispatches always use claude's quota
+      printf 'claude\n'
+      ;;
+    Bash)
+      # Parse first word of .command from the JSON. Strip optional path
+      # prefix (everything up to the last slash) so /opt/homebrew/bin/codex
+      # resolves to "codex". First-word match only — chained commands like
+      # `cd /foo && codex ...` are intentionally NOT detected (acceptable
+      # per design discussion: rare, and users invoking via chains know).
+      local cmd first basename
+      if command -v jq >/dev/null 2>&1; then
+        cmd=$(printf '%s' "$input_json" | jq -r '.command // empty' 2>/dev/null)
+      else
+        # Fallback: crude grep — only used when jq missing
+        cmd=$(printf '%s' "$input_json" \
+          | grep -oE '"command"[[:space:]]*:[[:space:]]*"[^"]*"' \
+          | head -1 | sed -E 's/.*"command"[[:space:]]*:[[:space:]]*"([^"]*)"/\1/')
+      fi
+      [ -z "$cmd" ] && return 0
+      # Strip leading whitespace then take first token
+      cmd="${cmd#"${cmd%%[![:space:]]*}"}"
+      first="${cmd%%[[:space:]]*}"
+      # Strip path prefix (anything up to and including the last slash)
+      basename="${first##*/}"
+      case "$basename" in
+        claude) printf 'claude\n' ;;
+        codex)  printf 'codex\n' ;;
+        *)      : ;;  # other commands: not gated
+      esac
+      ;;
+    *)
+      # WebFetch, WebSearch, Read, Write, Edit, etc — not gated. The plugin's
+      # gating is for tool calls that directly hit vendor rate limits, which
+      # is only host subagent dispatches + bash-spawned vendor CLIs.
+      : ;;
+  esac
+}
+
+# Public: should we gate (potentially block) a tool call on vendor $1's state?
+#
+# Unlike um_vendor_active (used for status display), this is called at the
+# MOMENT a tool is about to invoke vendor X. It must gate if the vendor isn't
+# explicitly opted out via USAGE_MONITOR_VENDORS — regardless of whether the
+# vendor passes the activity-based heuristic, because the user is invoking it
+# RIGHT NOW.
+um_should_gate_vendor() {
+  local vendor="$1"
+  [ -z "$vendor" ] && return 1
+  _um_vendor_in_list "$vendor"
+}
+
 if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
   case "${1:-}" in
     claude) decide_claude "$2" ;;
